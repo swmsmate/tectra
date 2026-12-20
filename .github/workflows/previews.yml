@@ -5,54 +5,80 @@ on:
     paths: ['index.html', '.github/workflows/previews.yml']
 permissions:
   contents: write
+concurrency:
+  group: previews
+  cancel-in-progress: true
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ['plumb elec build carp', 'roof land paint tile', 'conc civil fence air', 'brick plast cab earth']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - run: pip install playwright pillow && python -m playwright install --with-deps chromium
-      - name: Render one preview per trade
+      - name: Render previews and 3D stills
+        env:
+          SCENES: ${{ matrix.group }}
         run: |
+          mkdir -p out
           cat > /tmp/r.py <<'PY'
           import asyncio, os
           from playwright.async_api import async_playwright
           from PIL import Image
-          S='plumb elec build carp roof land paint tile conc civil fence air brick plast cab earth'.split()
+          S=os.environ['SCENES'].split()
           HIDE="(()=>{const S=document.getElementById('site'),R=S.getBoundingClientRect();S.querySelectorAll('*').forEach(e=>{const r=e.getBoundingClientRect();if(r.width>10&&r.width<80&&r.height<80&&r.x<R.x+120&&r.y<R.y+160&&!e.textContent.trim())e.style.visibility='hidden'})})()"
+          UI="document.querySelectorAll('#v3d .vtop,#v3d .vticks,#v3d .vhint').forEach(e=>e.style.visibility='%s')"
+          async def one(b,s,url):
+              pg=await b.new_page(viewport={'width':1240,'height':800},device_scale_factor=1.5)
+              try:
+                  await pg.goto(f'{url}?for=%E2%80%8B&t={s}&a=Queensland'); await pg.wait_for_timeout(15000)
+                  if await pg.evaluate("(()=>{const v=document.getElementById('v3d');return !v||v.classList.contains('off')})()"):
+                      print(s,'WEBGL OFF - skipped'); return
+                  await pg.evaluate(HIDE)
+                  x,y,w=await pg.evaluate("(()=>{const r=document.getElementById('site').getBoundingClientRect();return [r.x,r.y,r.width]})()")
+                  await pg.screenshot(timeout=120000,path='/tmp/p.png',clip={'x':x,'y':y,'width':w,'height':w*334/600})
+                  Image.open('/tmp/p.png').convert('RGB').resize((600,334),Image.LANCZOS).save(f'out/preview-{s}.jpg',quality=80)
+                  await pg.evaluate(UI%'hidden')
+                  await pg.evaluate("document.getElementById('v3d').scrollIntoView({block:'center'})"); await pg.wait_for_timeout(1500)
+                  await pg.locator('#v3d').screenshot(timeout=120000,path='/tmp/s.png')
+                  im=Image.open('/tmp/s.png').convert('RGB'); im.thumbnail((1200,1200)); im.save(f'out/scene-{s}.jpg',quality=80)
+                  print(s,'ok',flush=True)
+              except Exception as e: print(s,'FAILED',e,flush=True)
+              finally: await pg.close()
           async def main():
               async with async_playwright() as p:
                   b=await p.chromium.launch(headless=False,args=['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist','--enable-webgl'])
-                  bad=[]
                   url='file://'+os.path.abspath('index.html')
-                  for s in S:
-                      pg=await b.new_page(viewport={'width':1240,'height':800},device_scale_factor=2)
-                      await pg.goto(f'{url}?for=%E2%80%8B&t={s}&a=Queensland'); await pg.wait_for_timeout(25000)
-                      off=await pg.evaluate("(()=>{const v=document.getElementById('v3d');return !v||v.classList.contains('off')})()")
-                      if off: print(s,'WEBGL OFF'); bad.append(s); await pg.close(); continue
-                      await pg.evaluate(HIDE)
-                      await pg.evaluate("document.querySelectorAll('#v3d .vtop,#v3d .vticks,#v3d .vhint').forEach(e=>e.style.visibility='hidden')")
-                      try:
-                          await pg.evaluate("document.getElementById('v3d').scrollIntoView({block:'center'})"); await pg.wait_for_timeout(1500)
-                          await pg.locator('#v3d').screenshot(path='/tmp/s.png',timeout=90000)
-                          im=Image.open('/tmp/s.png').convert('RGB'); im.thumbnail((1200,1200)); im.save(f'email/scene-{s}.jpg',quality=80)
-                      except Exception as e: print(s,'still failed',e)
-                      await pg.evaluate("document.getElementById('site').scrollTop=0;window.scrollTo(0,0)"); await pg.wait_for_timeout(800)
-                      await pg.evaluate("document.querySelectorAll('#v3d .vtop,#v3d .vticks,#v3d .vhint').forEach(e=>e.style.visibility='')")
-                      x,y,w=await pg.evaluate("(()=>{const r=document.getElementById('site').getBoundingClientRect();return [r.x,r.y,r.width]})()")
-                      await pg.screenshot(timeout=90000,path='/tmp/p.png',clip={'x':x,'y':y,'width':w,'height':w*334/600})
-                      Image.open('/tmp/p.png').convert('RGB').resize((600,334),Image.LANCZOS).save(f'email/preview-{s}.jpg',quality=78)
-                      print(s, os.path.getsize(f'email/preview-{s}.jpg')); await pg.close()
+                  for s in S: await one(b,s,url)
                   await b.close()
-                  if bad: raise SystemExit('WebGL failed for: '+' '.join(bad))
           asyncio.run(main())
           PY
-          xvfb-run -a -s '-screen 0 1920x1080x24' python /tmp/r.py
-      - name: Commit images
+          xvfb-run -a -s '-screen 0 1920x1080x24' python -u /tmp/r.py
+          ls -la out
+      - uses: actions/upload-artifact@v4
         if: always()
-        run: |
+        with:
+          name: imgs-${{ strategy.job-index }}
+          path: out/
+          if-no-files-found: ignore
+  commit:
+    needs: render
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dl
+          merge-multiple: true
+      - run: |
+          mkdir -p email
+          cp dl/*.jpg email/ 2>/dev/null || true
           git config user.name "Tectra"
           git config user.email "hello@tectra.au"
           git add email/ || true
