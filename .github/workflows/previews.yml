@@ -34,11 +34,15 @@ jobs:
                       if off: print(s,'WEBGL OFF'); bad.append(s); await pg.close(); continue
                       await pg.evaluate(HIDE)
                       await pg.evaluate("document.querySelectorAll('#v3d .vtop,#v3d .vticks,#v3d .vhint').forEach(e=>e.style.visibility='hidden')")
-                      await pg.locator('#v3d').screenshot(path='/tmp/s.png')
-                      im=Image.open('/tmp/s.png').convert('RGB'); im.thumbnail((1200,1200)); im.save(f'email/scene-{s}.jpg',quality=80)
+                      try:
+                          await pg.evaluate("document.getElementById('v3d').scrollIntoView({block:'center'})"); await pg.wait_for_timeout(1500)
+                          await pg.locator('#v3d').screenshot(path='/tmp/s.png',timeout=90000)
+                          im=Image.open('/tmp/s.png').convert('RGB'); im.thumbnail((1200,1200)); im.save(f'email/scene-{s}.jpg',quality=80)
+                      except Exception as e: print(s,'still failed',e)
+                      await pg.evaluate("document.getElementById('site').scrollTop=0;window.scrollTo(0,0)"); await pg.wait_for_timeout(800)
                       await pg.evaluate("document.querySelectorAll('#v3d .vtop,#v3d .vticks,#v3d .vhint').forEach(e=>e.style.visibility='')")
                       x,y,w=await pg.evaluate("(()=>{const r=document.getElementById('site').getBoundingClientRect();return [r.x,r.y,r.width]})()")
-                      await pg.screenshot(path='/tmp/p.png',clip={'x':x,'y':y,'width':w,'height':w*334/600})
+                      await pg.screenshot(timeout=90000,path='/tmp/p.png',clip={'x':x,'y':y,'width':w,'height':w*334/600})
                       Image.open('/tmp/p.png').convert('RGB').resize((600,334),Image.LANCZOS).save(f'email/preview-{s}.jpg',quality=78)
                       print(s, os.path.getsize(f'email/preview-{s}.jpg')); await pg.close()
                   await b.close()
