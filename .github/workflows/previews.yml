@@ -8,6 +8,7 @@ permissions:
 jobs:
   render:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -27,7 +28,7 @@ jobs:
                   url='file://'+os.path.abspath('index.html')
                   for s in S:
                       pg=await b.new_page(viewport={'width':1240,'height':800})
-                      await pg.goto(f'{url}?for=%E2%80%8B&t={s}&a=Queensland'); await pg.wait_for_timeout(6000)
+                      await pg.goto(f'{url}?for=%E2%80%8B&t={s}&a=Queensland'); await pg.wait_for_timeout(25000)
                       await pg.evaluate(HIDE)
                       x,y,w=await pg.evaluate("(()=>{const r=document.getElementById('site').getBoundingClientRect();return [r.x,r.y,r.width]})()")
                       await pg.screenshot(path='/tmp/p.png',clip={'x':x,'y':y,'width':w,'height':w*334/600})
